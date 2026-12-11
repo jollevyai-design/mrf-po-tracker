@@ -1,133 +1,71 @@
-/* MRF & PO Tracker — private single-owner PWA */
-const $ = id => document.getElementById(id);
-let supabase = null, user = null, records = [], selectedFile = null, refreshTimer = null, reminderTimer = null;
-const statuses = ["Pending","Ordered","Partially Delivered","Delivered","Cancelled"];
-const cfg = () => ({url:localStorage.getItem("mrfpo_url")||"",key:localStorage.getItem("mrfpo_key")||""});
-function toast(msg){$("toast").textContent=msg;$("toast").classList.add("show");setTimeout(()=>$("toast").classList.remove("show"),2600)}
-function showModal(id){$(id).classList.remove("hidden")}
-function hideModal(id){$(id).classList.add("hidden")}
-function dateOnly(v){if(!v)return "Not set";return new Date(v+"T00:00:00").toLocaleDateString(undefined,{year:"numeric",month:"short",day:"numeric"})}
-function escapeHTML(s=""){return String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-function connect(){const c=cfg();if(!c.url||!c.key)return false;supabase=window.supabase.createClient(c.url,c.key);return true}
-function setupOpen(){$("supabase-url").value=cfg().url;$("supabase-key").value=cfg().key;showModal("setup-modal")}
-$("open-setup").onclick=setupOpen;$("edit-setup").onclick=setupOpen;
-document.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>hideModal(b.dataset.close));
-$("save-setup").onclick=()=>{const url=$("supabase-url").value.trim(),key=$("supabase-key").value.trim();if(!url.startsWith("https://")||!key){$("setup-message").textContent="Enter a valid project URL and public key.";return}localStorage.setItem("mrfpo_url",url);localStorage.setItem("mrfpo_key",key);$("setup-message").textContent="Saved. Reloading connection…";setTimeout(()=>location.reload(),500)};
-async function init(){
-  if(!connect()){setupOpen();return}
-  const {data:{session}}=await supabase.auth.getSession();
-  if(session){user=session.user;enterApp()}
+(() => {
+"use strict";
+const DB_NAME="mrf-po-tracker-offline-v2", STORE="records";
+let db, records=[], currentFilter="all", activeViewId=null, draftFiles=[];
+const $=id=>document.getElementById(id);
+const toast=(msg)=>{const el=$("toast");el.textContent=msg;el.classList.add("show");clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.remove("show"),2600)};
+const makeId=()=>Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9);
+function openDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open(DB_NAME,1);req.onupgradeneeded=()=>{const d=req.result;if(!d.objectStoreNames.contains(STORE))d.createObjectStore(STORE,{keyPath:"id"})};req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
+function allRecords(){return new Promise((resolve,reject)=>{const req=db.transaction(STORE).objectStore(STORE).getAll();req.onsuccess=()=>resolve(req.result||[]);req.onerror=()=>reject(req.error)})}
+function putRecord(r){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put(r);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+function removeRecord(id){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).delete(id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+function clearStore(){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).clear();tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+const fmtDate=s=>s?new Date(s+"T00:00:00").toLocaleDateString(undefined,{year:"numeric",month:"short",day:"numeric"}):"No delivery date";
+function safe(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function render(){
+ const q=$("searchInput").value.trim().toLowerCase();
+ const filtered=records.filter(r=>(currentFilter==="all"||r.status===currentFilter)&&[r.mrf,r.po,r.notes].join(" ").toLowerCase().includes(q));
+ $("totalCount").textContent=records.length;
+ $("pendingCount").textContent=records.filter(r=>r.status!=="delivered").length;
+ $("deliveredCount").textContent=records.filter(r=>r.status==="delivered").length;
+ $("recordsList").innerHTML=filtered.length?filtered.sort((a,b)=>(b.updated||0)-(a.updated||0)).map(r=>`
+ <article class="record-card">
+  <div class="record-main"><strong>${safe(r.mrf)}</strong><div class="sub">PO: ${safe(r.po||"—")} · ${safe(fmtDate(r.date))}</div><div style="margin-top:8px"><span class="status ${r.status}">${r.status}</span> ${r.files?.length?`<span class="sub"> · ${r.files.length} attachment(s)</span>`:""}</div></div>
+  <div class="card-actions"><button class="mini-btn" data-view="${r.id}">View</button><button class="mini-btn" data-edit="${r.id}">Edit</button></div>
+ </article>`).join(""):`<div class="empty">${q||currentFilter!=="all"?"No matching records.":"No records yet. Tap “Add record” to get started."}</div>`;
+ const today=new Date();today.setHours(0,0,0,0);
+ const upcoming=records.filter(r=>r.date&&r.status!=="delivered").sort((a,b)=>a.date.localeCompare(b.date));
+ $("remindersList").innerHTML=upcoming.length?upcoming.map(r=>{const d=new Date(r.date+"T00:00:00");const late=d<today;return `<div class="reminder-item"><span><strong>${safe(r.mrf)}</strong><br><span class="small muted">PO: ${safe(r.po||"—")}</span></span><span class="${late?"overdue":""}">${late?"Overdue · ":""}${safe(fmtDate(r.date))}</span></div>`}).join(""):`<p class="empty">No delivery dates to show.</p>`;
 }
-$("sign-in").onclick=async()=>auth("signin");
-$("sign-up").onclick=async()=>auth("signup");
-async function auth(mode){
-  if(!supabase&&!connect()){setupOpen();return}
-  const email=$("email").value.trim(),password=$("password").value;
-  if(!email||password.length<6){$("auth-message").textContent="Enter an email and password with at least 6 characters.";return}
-  $("auth-message").textContent="Please wait…";
-  const result=mode==="signup"?await supabase.auth.signUp({email,password}):await supabase.auth.signInWithPassword({email,password});
-  if(result.error){$("auth-message").textContent=result.error.message;return}
-  if(result.data.session){user=result.data.user;enterApp()}else{$("auth-message").textContent="Account created. Check your email if confirmation is enabled, then sign in."}
-}
-$("sign-out").onclick=async()=>{await supabase.auth.signOut();user=null;records=[];clearInterval(refreshTimer);$("app").classList.add("hidden");$("login").classList.remove("hidden")};
-function enterApp(){
-  $("login").classList.add("hidden");$("app").classList.remove("hidden");$("account-email").textContent=user.email||"Private account";
-  loadRecords();clearInterval(refreshTimer);refreshTimer=setInterval(loadRecords,30000);
-  clearInterval(reminderTimer);reminderTimer=setInterval(checkReminders,60000);
-}
-async function loadRecords(){
-  if(!supabase||!user)return;
-  const {data,error}=await supabase.from("tracking_records").select("*").order("created_at",{ascending:false});
-  if(error){toast(error.message);return}
-  records=data||[];renderAll();checkReminders();
-}
-$("refresh").onclick=loadRecords;
-function dueDate(r){return r.delivery_date?new Date(r.delivery_date+"T00:00:00"):null}
-function isOverdue(r){const d=dueDate(r);return d&&d<new Date(new Date().toDateString())&&!["Delivered","Cancelled"].includes(r.status)}
-function card(r){
- const ref=r.po_number||r.mrf_number||"Untitled record", due=r.delivery_date?dateOnly(r.delivery_date):"No delivery date";
- const cls=r.status==="Delivered"?"delivered":r.status==="Cancelled"?"cancelled":isOverdue(r)?"overdue":"";
- return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHTML(ref)}</div><div class="record-sub">${escapeHTML(r.supplier||r.description||"No supplier entered")}</div><div class="record-meta">MRF: ${escapeHTML(r.mrf_number||"—")} · Delivery: ${due}</div></div><span class="status ${cls}">${escapeHTML(isOverdue(r)?"Overdue":r.status)}</span><div class="record-actions"><button class="mini-btn" data-edit="${r.id}" aria-label="Edit">✎</button><button class="mini-btn" data-delete="${r.id}" aria-label="Delete">⌫</button></div></article>`;
-}
-function bindCards(root){root.querySelectorAll("[data-edit]").forEach(b=>b.onclick=()=>openRecord(records.find(r=>r.id===b.dataset.edit)));root.querySelectorAll("[data-delete]").forEach(b=>b.onclick=()=>deleteRecord(b.dataset.delete))}
-function renderAll(){
- $("stat-total").textContent=records.length;
- $("stat-pending").textContent=records.filter(r=>["Pending","Ordered","Partially Delivered"].includes(r.status)).length;
- $("stat-delivered").textContent=records.filter(r=>r.status==="Delivered").length;
- $("stat-overdue").textContent=records.filter(isOverdue).length;
- const watch=records.filter(r=>r.delivery_date&&!["Delivered","Cancelled"].includes(r.status)).sort((a,b)=>a.delivery_date.localeCompare(b.delivery_date)).slice(0,6);
- $("watchlist").innerHTML=watch.length?watch.map(card).join(""):'<div class="panel muted">No upcoming deliveries recorded.</div>';
- $("recent-list").innerHTML=records.slice(0,4).map(card).join("")||'<div class="panel muted">No records yet. Add your first MRF or PO.</div>';
- renderRecords();renderReports();bindCards($("watchlist"));bindCards($("recent-list"));
-}
-function renderRecords(){
- const q=$("search").value.toLowerCase(),f=$("status-filter").value;
- const list=records.filter(r=>(!f||r.status===f)&&[r.mrf_number,r.po_number,r.supplier,r.description,r.status].join(" ").toLowerCase().includes(q));
- $("records-list").innerHTML=list.map(card).join("")||'<div class="panel muted">No matching records found.</div>';bindCards($("records-list"));
-}
-$("search").oninput=renderRecords;$("status-filter").onchange=renderRecords;
-function renderReports(){
- $("status-report").innerHTML=statuses.map(s=>{const n=records.filter(r=>r.status===s).length,p=records.length?n/records.length*100:0;return `<div class="report-row"><div>${escapeHTML(s)}<div class="bar"><span style="width:${p}%"></span></div></div><strong>${n}</strong></div>`}).join("");
- const overdue=records.filter(isOverdue).length,upcoming=records.filter(r=>r.delivery_date&&!isOverdue(r)&&!["Delivered","Cancelled"].includes(r.status)).length,delivered=records.filter(r=>r.status==="Delivered").length;
- $("delivery-report").innerHTML=`<div class="report-row"><span>Overdue deliveries</span><strong>${overdue}</strong></div><div class="report-row"><span>Upcoming / pending deliveries</span><strong>${upcoming}</strong></div><div class="report-row"><span>Delivered</span><strong>${delivered}</strong></div>`;
-}
-function openRecord(r=null){
- $("record-form").reset();selectedFile=null;$("file-name").textContent="";$("record-message").textContent="";
- $("record-modal-title").textContent=r?"Edit record":"New record";$("record-id").value=r?.id||"";
- $("mrf-number").value=r?.mrf_number||"";$("po-number").value=r?.po_number||"";$("supplier").value=r?.supplier||"";
- $("description").value=r?.description||"";$("request-date").value=r?.request_date?.slice(0,10)||new Date().toISOString().slice(0,10);
- $("delivery-date").value=r?.delivery_date||"";$("record-status").value=r?.status||"Pending";$("notes").value=r?.notes||"";
- if(r?.document_path)$("file-name").textContent="Cloud document attached";
- showModal("record-modal");
-}
-$("new-record").onclick=()=>openRecord();
-$("document-file").onchange=e=>{selectedFile=e.target.files[0]||null;$("file-name").textContent=selectedFile?selectedFile.name:""};
-$("record-form").onsubmit=async e=>{
- e.preventDefault();$("save-record").disabled=true;$("save-record").textContent="Saving…";
- const id=$("record-id").value||crypto.randomUUID();
- const payload={id,user_id:user.id,mrf_number:$("mrf-number").value.trim(),po_number:$("po-number").value.trim(),supplier:$("supplier").value.trim(),description:$("description").value.trim(),request_date:$("request-date").value,delivery_date:$("delivery-date").value||null,status:$("record-status").value,notes:$("notes").value.trim()};
- const old=records.find(r=>r.id===id);if(old?.document_path)payload.document_path=old.document_path;
- try{
-  if(selectedFile){
-   const ext=(selectedFile.name.split(".").pop()||"pdf").toLowerCase(),path=`${user.id}/${id}.${ext}`;
-   const {error:upErr}=await supabase.storage.from("record-scans").upload(path,selectedFile,{upsert:true,contentType:selectedFile.type||"application/octet-stream"});
-   if(upErr)throw upErr;payload.document_path=path;
-  }
-  const {error}=await supabase.from("tracking_records").upsert(payload,{onConflict:"id"});if(error)throw error;
-  hideModal("record-modal");toast("Record saved");await loadRecords();
- }catch(err){$("record-message").textContent=err.message}
- finally{$("save-record").disabled=false;$("save-record").textContent="Save record"}
-};
-async function deleteRecord(id){
- const r=records.find(x=>x.id===id);if(!r||!confirm(`Delete ${r.po_number||r.mrf_number||"this record"}? This cannot be undone.`))return;
- const {error}=await supabase.from("tracking_records").delete().eq("id",id);
- if(error){toast(error.message);return}
- if(r.document_path)await supabase.storage.from("record-scans").remove([r.document_path]);
- toast("Record deleted");loadRecords();
-}
-function exportCSV(){
- const cols=["MRF Number","PO Number","Supplier","Description","Request Date","Delivery Date","Status","Notes"];
- const rows=records.map(r=>[r.mrf_number,r.po_number,r.supplier,r.description,r.request_date,r.delivery_date||"",r.status,r.notes]);
- const esc=v=>`"${String(v??"").replace(/"/g,'""')}"`;
- const csv=[cols,...rows].map(row=>row.map(esc).join(",")).join("\r\n");
- const blob=new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}),url=URL.createObjectURL(blob),a=document.createElement("a");
- a.href=url;a.download=`MRF-PO-Report-${new Date().toISOString().slice(0,10)}.csv`;a.click();URL.revokeObjectURL(url);
-}
-$("export-csv").onclick=exportCSV;$("report-export").onclick=exportCSV;
-function checkReminders(){
- if(!("Notification"in window)||Notification.permission!=="granted")return;
- const today=new Date().toISOString().slice(0,10);
- records.filter(r=>r.delivery_date===today&&!["Delivered","Cancelled"].includes(r.status)).forEach(r=>{
-  const key=`mrfpo-reminded-${r.id}-${today}`;if(localStorage.getItem(key))return;
-  new Notification("Delivery due today",{body:`${r.po_number||r.mrf_number} · ${r.supplier||"Supplier"}`});localStorage.setItem(key,"1");
- });
-}
-$("notifications").onclick=async()=>{
- if(!("Notification"in window)){$("notification-status").textContent="Notifications are not supported in this browser.";return}
- const p=await Notification.requestPermission();$("notification-status").textContent=p==="granted"?"Reminders enabled while the app is active.":"Notification permission was not granted.";
-};
-document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>goPage(b.dataset.page));
-document.querySelectorAll("[data-go]").forEach(b=>b.onclick=()=>goPage(b.dataset.go));
-function goPage(name){document.querySelectorAll(".page").forEach(p=>p.classList.toggle("active",p.id===`${name}-page`));document.querySelectorAll(".tab").forEach(t=>t.classList.toggle("active",t.dataset.page===name));window.scrollTo(0,0)}
-if("serviceWorker"in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
-init();
+function resetForm(){ $("recordForm").reset();$("recordId").value="";$("dialogTitle").textContent="Add record";draftFiles=[];renderDraftFiles();$("formMessage").textContent=""}
+function renderDraftFiles(){ $("attachmentList").innerHTML=draftFiles.map((f,i)=>`<div class="attachment-chip"><span>${safe(f.name)} (${Math.max(1,Math.round(f.size/1024))} KB)</span><button type="button" data-remove-file="${i}">Remove</button></div>`).join("")||""}
+function openNew(){resetForm();$("recordDialog").showModal()}
+function editRecord(id){const r=records.find(x=>x.id===id);if(!r)return;resetForm();$("recordId").value=r.id;$("mrfNumber").value=r.mrf;$("poNumber").value=r.po||"";$("deliveryDate").value=r.date||"";$("status").value=r.status;$("notes").value=r.notes||"";draftFiles=(r.files||[]).slice();renderDraftFiles();$("dialogTitle").textContent="Edit record";$("recordDialog").showModal()}
+async function saveRecord(e){e.preventDefault();const mrf=$("mrfNumber").value.trim();if(!mrf){toast("Enter an MRF number.");return}const id=$("recordId").value||makeId();const old=records.find(r=>r.id===id);const r={id,mrf,po:$("poNumber").value.trim(),date:$("deliveryDate").value,status:$("status").value,notes:$("notes").value.trim(),files:draftFiles,created:old?.created||Date.now(),updated:Date.now()};try{await putRecord(r);await refresh();$("recordDialog").close();toast("Record saved on this iPhone.")}catch(err){console.error(err);toast("Could not save. Storage may be full.")}}
+async function refresh(){records=await allRecords();render()}
+function showView(id){const r=records.find(x=>x.id===id);if(!r)return;activeViewId=id;$("viewContent").innerHTML=`
+ <div class="view-row"><small>MRF Number</small><strong>${safe(r.mrf)}</strong></div>
+ <div class="view-row"><small>PO Number</small><strong>${safe(r.po||"—")}</strong></div>
+ <div class="view-row"><small>Delivery Date</small><strong>${safe(fmtDate(r.date))}</strong></div>
+ <div class="view-row"><small>Status</small><strong>${safe(r.status)}</strong></div>
+ <div class="view-row"><small>Notes</small><strong>${safe(r.notes||"—")}</strong></div>
+ <div class="view-row"><small>Attachments</small>${(r.files||[]).map((f,i)=>`<div class="attachment-chip"><span>${safe(f.name)}</span><button type="button" data-open-file="${i}">Open</button></div>`).join("")||"<strong>None</strong>"}</div>`;
+ $("viewDialog").showModal()}
+function downloadBlob(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
+function csvExport(){if(!records.length){toast("There are no records to export.");return}const rows=[["MRF Number","PO Number","Delivery Date","Status","Notes","Attachment Names"],...records.map(r=>[r.mrf,r.po,r.date,r.status,r.notes,(r.files||[]).map(f=>f.name).join("; ")])];const csv=rows.map(row=>row.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\r\n");downloadBlob(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}),"mrf-po-records.csv");toast("CSV export created.")}
+function backup(){const payload={app:"MRF & PO Tracker Offline",version:2,exportedAt:new Date().toISOString(),records};downloadBlob(new Blob([JSON.stringify(payload)],{type:"application/json"}),"mrf-po-backup.json");toast("Backup file created. Keep it somewhere safe.")}
+async function restore(file){try{const data=JSON.parse(await file.text());if(!Array.isArray(data.records))throw Error("Invalid backup");if(!confirm(`Restore ${data.records.length} records? This will replace records currently on this iPhone.`))return;await clearStore();for(const r of data.records){if(r.id&&r.mrf)await putRecord(r)}await refresh();toast("Backup restored.")}catch(e){console.error(e);toast("That backup file could not be restored.")}}
+function openAttachment(file){if(!file)return;const url=URL.createObjectURL(file.blob);const a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
+$("newRecordBtn").addEventListener("click",openNew);
+$("closeDialog").addEventListener("click",()=>$("recordDialog").close());
+$("cancelBtn").addEventListener("click",()=>$("recordDialog").close());
+$("recordForm").addEventListener("submit",saveRecord);
+$("searchInput").addEventListener("input",render);
+document.querySelectorAll("[data-filter]").forEach(b=>b.addEventListener("click",()=>{currentFilter=b.dataset.filter;document.querySelectorAll("[data-filter]").forEach(x=>x.classList.toggle("active",x===b));render()}));
+$("recordsList").addEventListener("click",e=>{const v=e.target.closest("[data-view]");const ed=e.target.closest("[data-edit]");if(v)showView(v.dataset.view);if(ed)editRecord(ed.dataset.edit)});
+$("attachmentList").addEventListener("click",e=>{const b=e.target.closest("[data-remove-file]");if(b){draftFiles.splice(Number(b.dataset.removeFile),1);renderDraftFiles()}});
+async function addFiles(list){for(const f of Array.from(list||[])){if(!["application/pdf"].includes(f.type)&&!f.type.startsWith("image/")){toast("Only PDF and image files are supported.");continue}draftFiles.push({name:f.name,type:f.type,size:f.size,blob:f})}renderDraftFiles()}
+$("attachments").addEventListener("change",e=>{addFiles(e.target.files);e.target.value=""});
+$("cameraInput").addEventListener("change",e=>{addFiles(e.target.files);e.target.value=""});
+$("exportBtn").addEventListener("click",csvExport);
+$("backupBtn").addEventListener("click",backup);
+$("importBtn").addEventListener("click",()=>$("restoreFile").click());
+$("restoreFile").addEventListener("change",e=>{if(e.target.files[0])restore(e.target.files[0]);e.target.value=""});
+$("clearBtn").addEventListener("click",async()=>{if(confirm("Permanently delete all records stored in this app on this iPhone? Export a backup first if needed.")){await clearStore();await refresh();toast("All records deleted.")}});
+$("closeView").addEventListener("click",()=>$("viewDialog").close());
+$("viewCloseBtn").addEventListener("click",()=>$("viewDialog").close());
+$("editFromView").addEventListener("click",()=>{const id=activeViewId;$("viewDialog").close();editRecord(id)});
+$("deleteFromView").addEventListener("click",async()=>{if(activeViewId&&confirm("Delete this record and its attachments?")){await removeRecord(activeViewId);$("viewDialog").close();await refresh();toast("Record deleted.")}});
+$("viewContent").addEventListener("click",e=>{const b=e.target.closest("[data-open-file]");if(!b)return;const r=records.find(x=>x.id===activeViewId);openAttachment(r?.files?.[Number(b.dataset.openFile)])});
+(async()=>{try{db=await openDB();await refresh();if("serviceWorker" in navigator){navigator.serviceWorker.register("./sw.js").catch(err=>console.warn("Offline cache registration failed",err))}}catch(e){console.error(e);toast("Your browser storage could not start. Open this app in Safari.")}})();
+})();

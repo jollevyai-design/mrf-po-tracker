@@ -2,142 +2,90 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#10233f">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#14243a">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="MRF & PO Tracker">
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css">
+  <meta name="apple-mobile-web-app-title" content="MRF PO Tracker">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <link rel="stylesheet" href="./styles.css">
   <title>MRF & PO Tracker</title>
 </head>
 <body>
-  <div id="login" class="auth-wrap">
-    <div class="auth-card">
-      <div class="brand-mark">MRF<span>&</span>PO</div>
-      <h1>MRF & PO Tracker</h1>
-      <p class="muted">Private purchasing and delivery workspace</p>
-      <label>Email<input id="email" type="email" autocomplete="username" placeholder="you@example.com"></label>
-      <label>Password<input id="password" type="password" autocomplete="current-password" placeholder="At least 6 characters"></label>
-      <div class="auth-actions">
-        <button id="sign-in" class="primary">Sign in</button>
-        <button id="sign-up" class="secondary">Create account</button>
-      </div>
-      <p id="auth-message" class="message"></p>
-      <button id="open-setup" class="text-button">Configure private cloud connection</button>
-    </div>
-  </div>
+  <header class="topbar">
+    <div class="brand"><div class="brand-mark">M</div><div><strong>MRF & PO Tracker</strong><small>Offline • This iPhone only</small></div></div>
+    <button class="icon-btn" id="backupBtn" aria-label="Backup" title="Backup">⇧</button>
+  </header>
 
-  <div id="setup-modal" class="modal hidden">
-    <div class="modal-card">
-      <div class="modal-head"><h2>Cloud connection</h2><button class="icon-btn" data-close="setup-modal">✕</button></div>
-      <p class="muted">Enter your Supabase Project URL and anon/public key. These are project client credentials, not your service-role key.</p>
-      <label>Supabase Project URL<input id="supabase-url" type="url" placeholder="https://your-project.supabase.co"></label>
-      <label>Supabase anon / publishable key<textarea id="supabase-key" rows="3" placeholder="Paste your public client key"></textarea></label>
-      <button id="save-setup" class="primary full">Save connection</button>
-      <p id="setup-message" class="message"></p>
-      <p class="tiny">Run Backend/schema.sql from the package in Supabase SQL Editor before creating your account.</p>
-    </div>
-  </div>
-
-  <main id="app" class="hidden">
-    <header class="topbar">
-      <div><div class="eyebrow">PRIVATE WORKSPACE</div><div class="app-title">MRF & PO Tracker</div></div>
-      <button id="sign-out" class="avatar-btn" aria-label="Sign out">↗</button>
-    </header>
-
-    <section id="dashboard-page" class="page active">
-      <div class="welcome-row"><div><div class="eyebrow">OVERVIEW</div><h1>Dashboard</h1></div><button id="refresh" class="round-btn" title="Refresh">↻</button></div>
-      <div class="stats-grid">
-        <div class="stat-card"><span>Total records</span><strong id="stat-total">0</strong><small>All MRF & PO entries</small></div>
-        <div class="stat-card"><span>Pending</span><strong id="stat-pending">0</strong><small>Awaiting completion</small></div>
-        <div class="stat-card"><span>Delivered</span><strong id="stat-delivered">0</strong><small>Completed deliveries</small></div>
-        <div class="stat-card danger"><span>Overdue</span><strong id="stat-overdue">0</strong><small>Past expected date</small></div>
-      </div>
-      <div class="section-head"><h2>Delivery watchlist</h2><span class="muted">Next due</span></div>
-      <div id="watchlist" class="record-stack"></div>
-      <div class="section-head"><h2>Recent activity</h2><button class="text-button" data-go="records">View all</button></div>
-      <div id="recent-list" class="record-stack"></div>
+  <main class="container">
+    <section class="hero">
+      <div><p class="eyebrow">YOUR PROCUREMENT OVERVIEW</p><h1>Tracking made simple.</h1><p class="muted">Keep material requests, purchase orders and deliveries organized.</p></div>
+      <button class="primary" id="newRecordBtn">＋ Add record</button>
     </section>
 
-    <section id="records-page" class="page">
-      <div class="welcome-row"><div><div class="eyebrow">PURCHASING REGISTER</div><h1>Records</h1></div><button id="new-record" class="primary add-btn">＋ New</button></div>
-      <input id="search" class="search" type="search" placeholder="Search MRF, PO, supplier or status">
-      <div class="filter-row">
-        <select id="status-filter"><option value="">All statuses</option><option>Pending</option><option>Ordered</option><option>Partially Delivered</option><option>Delivered</option><option>Cancelled</option></select>
-        <button id="export-csv" class="secondary compact">Export Excel CSV</button>
-      </div>
-      <div id="records-list" class="record-stack"></div>
+    <section class="stats" aria-label="Dashboard">
+      <article class="stat"><span>Total records</span><strong id="totalCount">0</strong></article>
+      <article class="stat"><span>Pending delivery</span><strong id="pendingCount">0</strong></article>
+      <article class="stat"><span>Delivered</span><strong id="deliveredCount">0</strong></article>
     </section>
 
-    <section id="reports-page" class="page">
-      <div class="eyebrow">PERFORMANCE</div><h1>Reports</h1>
-      <div class="panel">
-        <h2>Status breakdown</h2><div id="status-report"></div>
+    <section class="panel">
+      <div class="section-head"><div><h2>Records</h2><p class="muted small">Search, filter, edit or attach documents.</p></div><button class="secondary" id="exportBtn">Export CSV</button></div>
+      <label class="search"><span>⌕</span><input id="searchInput" type="search" placeholder="Search MRF or PO number"></label>
+      <div class="filters" role="group" aria-label="Filter records">
+        <button class="filter active" data-filter="all">All</button>
+        <button class="filter" data-filter="pending">Pending</button>
+        <button class="filter" data-filter="delivered">Delivered</button>
       </div>
-      <div class="panel">
-        <h2>Delivery summary</h2><div id="delivery-report"></div>
-      </div>
-      <button id="report-export" class="primary full">Export all records to Excel CSV</button>
+      <div id="recordsList" class="records-list"><div class="empty">No records yet. Tap “Add record” to get started.</div></div>
     </section>
 
-    <section id="settings-page" class="page">
-      <div class="eyebrow">ACCOUNT & PREFERENCES</div><h1>Settings</h1>
-      <div class="panel">
-        <h2>Private account</h2><p id="account-email" class="muted"></p>
-        <p class="tiny">Only records owned by this signed-in account are visible under the included database security policies.</p>
-        <button id="notifications" class="secondary full">Enable reminders on this iPhone</button>
-        <p id="notification-status" class="message"></p>
-      </div>
-      <div class="panel">
-        <h2>Install on iPhone</h2>
-        <ol><li>Open this site in Safari.</li><li>Tap Share.</li><li>Choose “Add to Home Screen”.</li><li>Open the new Home Screen icon and sign in.</li></ol>
-      </div>
-      <div class="panel">
-        <h2>Cloud configuration</h2><button id="edit-setup" class="secondary full">Update Supabase connection</button>
-      </div>
-      <p class="tiny">Records sync while the app is open. Delivery alerts are checked while the app is running; background push reminders require a separate push service.</p>
+    <section class="panel reminders">
+      <div class="section-head"><div><h2>Delivery reminders</h2><p class="muted small">Upcoming and overdue delivery dates.</p></div></div>
+      <div id="remindersList" class="reminders-list"><p class="empty">No delivery dates to show.</p></div>
     </section>
 
-    <nav class="tabbar">
-      <button class="tab active" data-page="dashboard"><span>▦</span>Home</button>
-      <button class="tab" data-page="records"><span>▤</span>Records</button>
-      <button class="tab" data-page="reports"><span>◔</span>Reports</button>
-      <button class="tab" data-page="settings"><span>⚙</span>Settings</button>
-    </nav>
+    <section class="footer-tools">
+      <button class="secondary" id="importBtn">Restore backup</button>
+      <button class="secondary danger-text" id="clearBtn">Delete all records</button>
+      <input id="restoreFile" type="file" accept="application/json,.json" hidden>
+    </section>
+    <p class="footnote">Your records stay in this browser on this iPhone. Export or back up regularly. Clearing Safari website data may erase them.</p>
   </main>
 
-  <div id="record-modal" class="modal hidden">
-    <div class="modal-card form-card">
-      <div class="modal-head"><h2 id="record-modal-title">New record</h2><button class="icon-btn" data-close="record-modal">✕</button></div>
-      <form id="record-form">
-        <input id="record-id" type="hidden">
-        <div class="two-col">
-          <label>MRF Number<input id="mrf-number" required placeholder="MRF-0001"></label>
-          <label>PO Number<input id="po-number" placeholder="PO-0001"></label>
+  <dialog id="recordDialog">
+    <form id="recordForm" method="dialog">
+      <div class="dialog-head"><div><p class="eyebrow">RECORD DETAILS</p><h2 id="dialogTitle">Add record</h2></div><button type="button" class="icon-btn" id="closeDialog">✕</button></div>
+      <input type="hidden" id="recordId">
+      <label>MRF Number <input id="mrfNumber" required maxlength="80" placeholder="e.g. MRF-2026-001"></label>
+      <label>PO Number <input id="poNumber" maxlength="80" placeholder="e.g. PO-2026-001"></label>
+      <label>Delivery Date <input id="deliveryDate" type="date"></label>
+      <label>Delivery status
+        <select id="status"><option value="pending">Pending</option><option value="delivered">Delivered</option></select>
+      </label>
+      <label>Notes <textarea id="notes" rows="3" placeholder="Supplier, items or other details"></textarea></label>
+      <div class="attach-box">
+        <strong>Documents / photos</strong>
+        <p class="muted small">Attach an existing file or take a photo. Files are stored on this iPhone.</p>
+        <div class="attach-actions">
+          <label class="secondary file-label">Choose file<input id="attachments" type="file" accept="image/*,.pdf" multiple hidden></label>
+          <label class="secondary file-label">Take photo<input id="cameraInput" type="file" accept="image/*" capture="environment" hidden></label>
         </div>
-        <label>Supplier<input id="supplier" placeholder="Supplier name"></label>
-        <label>Item / Description<textarea id="description" rows="2" placeholder="Items or purpose"></textarea></label>
-        <div class="two-col">
-          <label>Request date<input id="request-date" type="date" required></label>
-          <label>Expected delivery<input id="delivery-date" type="date"></label>
-        </div>
-        <label>Status<select id="record-status"><option>Pending</option><option>Ordered</option><option>Partially Delivered</option><option>Delivered</option><option>Cancelled</option></select></label>
-        <label>Notes<textarea id="notes" rows="2" placeholder="Additional details"></textarea></label>
-        <div class="scan-box">
-          <div><strong>Document scanner</strong><p class="tiny">Use the iPhone camera to capture a document or attach a PDF/image. For edge detection and cropping, scan with the iPhone Notes app and attach its PDF.</p></div>
-          <label class="file-label">＋ Scan / attach document<input id="document-file" type="file" accept="image/*,application/pdf" capture="environment"></label>
-          <div id="file-name" class="tiny"></div>
-        </div>
-        <button id="save-record" class="primary full" type="submit">Save record</button>
-        <p id="record-message" class="message"></p>
-      </form>
-    </div>
-  </div>
+        <div id="attachmentList" class="attachment-list"></div>
+      </div>
+      <div class="dialog-actions"><button type="button" class="secondary" id="cancelBtn">Cancel</button><button type="submit" class="primary">Save record</button></div>
+      <p class="small muted" id="formMessage" role="status"></p>
+    </form>
+  </dialog>
 
-  <div id="toast" class="toast"></div>
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="app.js"></script>
+  <dialog id="viewDialog">
+    <div class="dialog-head"><div><p class="eyebrow">RECORD</p><h2>Record details</h2></div><button class="icon-btn" id="closeView">✕</button></div>
+    <div id="viewContent"></div>
+    <div class="dialog-actions"><button class="secondary" id="viewCloseBtn">Close</button><button class="secondary" id="editFromView">Edit</button><button class="primary" id="deleteFromView">Delete</button></div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script src="./app.js" defer></script>
 </body>
 </html>
