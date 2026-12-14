@@ -15,7 +15,7 @@
 <body>
   <header class="topbar">
     <div class="brand"><div class="brand-mark">M</div><div><strong>MRF & PO Tracker</strong><small>Offline • This iPhone only</small></div></div>
-    <button class="icon-btn" id="backupBtn" aria-label="Backup" title="Backup">⇧</button>
+    <button class="icon-btn" id="backupBtn" aria-label="Complete backup" title="Complete backup">⇧</button>
   </header>
 
   <main class="container">
@@ -47,11 +47,11 @@
     </section>
 
     <section class="footer-tools">
-      <button class="secondary" id="importBtn">Restore backup</button>
+      <button class="secondary" id="importBtn">Restore complete backup</button>
       <button class="secondary danger-text" id="clearBtn">Delete all records</button>
-      <input id="restoreFile" type="file" accept="application/json,.json" hidden>
+      <input id="restoreFile" type="file" accept="application/zip,.zip,application/json,.json" hidden>
     </section>
-    <p class="footnote">Your records stay in this browser on this iPhone. Export or back up regularly. Clearing Safari website data may erase them.</p>
+    <p class="footnote">Your records stay in this browser on this iPhone. Create a Complete Backup ZIP regularly. It includes records and attached photos/PDFs. Clearing Safari website data may erase them.</p>
   </main>
 
   <dialog id="recordDialog">
