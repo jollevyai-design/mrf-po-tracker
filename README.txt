@@ -8,7 +8,7 @@ IMPORTANT:
 - Open the site in Safari, wait for it to load fully, then Add to Home Screen.
 - Open it once while online so the service worker can cache the app. After that, core app functions work offline.
 - Records and attachments are stored in IndexedDB on this iPhone/browser only.
-- Clearing Safari website data can delete records. Use Complete Backup regularly. It creates one ZIP containing all records plus actual image/PDF attachments. Store the ZIP in Files/iCloud Drive. Restore accepts the complete ZIP backup; older JSON backups without embedded attachment bytes cannot restore those attachments.
+- Clearing Safari website data can delete records. Use Backup regularly and store the JSON backup in Files/iCloud Drive.
 - CSV export is Excel-compatible. It is not a native .xlsx workbook.
 - "Take photo" opens the iPhone camera capture flow. It is not a multi-page scanner with automatic edge detection.
 - Scheduled iOS notifications are not included. Upcoming and overdue dates are shown inside the app.
