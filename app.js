@@ -10,6 +10,7 @@ function allRecords(){return new Promise((resolve,reject)=>{const req=db.transac
 function putRecord(r){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).put(r);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
 function removeRecord(id){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).delete(id);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
 function clearStore(){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");tx.objectStore(STORE).clear();tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error)})}
+function replaceAllRecords(items){return new Promise((resolve,reject)=>{const tx=db.transaction(STORE,"readwrite");const store=tx.objectStore(STORE);store.clear();for(const item of items)store.put(item);tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error("Restore transaction aborted"))})}
 const fmtDate=s=>s?new Date(s+"T00:00:00").toLocaleDateString(undefined,{year:"numeric",month:"short",day:"numeric"}):"No delivery date";
 function safe(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
 function render(){
@@ -43,8 +44,30 @@ function showView(id){const r=records.find(x=>x.id===id);if(!r)return;activeView
  $("viewDialog").showModal()}
 function downloadBlob(blob,name){const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1500)}
 function csvExport(){if(!records.length){toast("There are no records to export.");return}const rows=[["MRF Number","PO Number","Delivery Date","Status","Notes","Attachment Names"],...records.map(r=>[r.mrf,r.po,r.date,r.status,r.notes,(r.files||[]).map(f=>f.name).join("; ")])];const csv=rows.map(row=>row.map(v=>'"'+String(v??"").replace(/"/g,'""')+'"').join(",")).join("\r\n");downloadBlob(new Blob(["\ufeff"+csv],{type:"text/csv;charset=utf-8"}),"mrf-po-records.csv");toast("CSV export created.")}
-function backup(){const payload={app:"MRF & PO Tracker Offline",version:2,exportedAt:new Date().toISOString(),records};downloadBlob(new Blob([JSON.stringify(payload)],{type:"application/json"}),"mrf-po-backup.json");toast("Backup file created. Keep it somewhere safe.")}
-async function restore(file){try{const data=JSON.parse(await file.text());if(!Array.isArray(data.records))throw Error("Invalid backup");if(!confirm(`Restore ${data.records.length} records? This will replace records currently on this iPhone.`))return;await clearStore();for(const r of data.records){if(r.id&&r.mrf)await putRecord(r)}await refresh();toast("Backup restored.")}catch(e){console.error(e);toast("That backup file could not be restored.")}}
+function bytesToBase64(bytes){let binary="";const chunk=0x8000;for(let i=0;i<bytes.length;i+=chunk)binary+=String.fromCharCode(...bytes.subarray(i,i+chunk));return btoa(binary)}
+function base64ToBytes(value){const binary=atob(value);const bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return bytes}
+async function backup(){
+ try{
+  const complete=[];
+  for(const r of records){const copy={...r,files:[]};for(const f of (r.files||[])){let encoded="";if(f.blob instanceof Blob)encoded=bytesToBase64(new Uint8Array(await f.blob.arrayBuffer()));copy.files.push({name:f.name||"attachment",type:f.type||f.blob?.type||"application/octet-stream",size:f.size||f.blob?.size||0,data:encoded})}complete.push(copy)}
+  const payload={app:"MRF & PO Tracker Offline",version:3,backupType:"complete",exportedAt:new Date().toISOString(),recordCount:complete.length,records:complete};
+  downloadBlob(new Blob([JSON.stringify(payload)],{type:"application/json"}),"mrf-po-complete-backup.json");toast("Complete backup created, including attachments.")
+ }catch(err){console.error(err);toast("Backup failed. Check available iPhone storage and try again.")}
+}
+async function restore(file){
+ try{
+  const data=JSON.parse(await file.text());
+  if(!Array.isArray(data.records)||!data.records.every(r=>r&&r.id&&r.mrf))throw Error("Invalid backup records");
+  const restored=data.records.map(r=>({...r,files:(r.files||[]).map(f=>{
+   if(f.data!==undefined){const bytes=base64ToBytes(f.data);return {name:f.name||"attachment",type:f.type||"application/octet-stream",size:f.size||bytes.byteLength,blob:new Blob([bytes],{type:f.type||"application/octet-stream"})}}
+   return f;
+  })}));
+  const attachmentCount=restored.reduce((n,r)=>n+(r.files||[]).length,0);
+  const prompt=`Restore ${restored.length} records and ${attachmentCount} attachments? This replaces the records currently in this app. Make sure you have a backup of the current data first.`;
+  if(!confirm(prompt))return;
+  await replaceAllRecords(restored);await refresh();toast("Backup restored and records verified.")
+ }catch(e){console.error(e);toast("Restore failed. Your current records were not changed if the backup could not be read.")}
+}
 function openAttachment(file){if(!file)return;const url=URL.createObjectURL(file.blob);const a=document.createElement("a");a.href=url;a.target="_blank";a.rel="noopener";a.click();setTimeout(()=>URL.revokeObjectURL(url),60000)}
 $("newRecordBtn").addEventListener("click",openNew);
 $("closeDialog").addEventListener("click",()=>$("recordDialog").close());
